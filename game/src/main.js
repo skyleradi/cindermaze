@@ -380,7 +380,7 @@ function setupShot(name) {
     a.group.position.set(ax, a.group.position.y, az);
     a.group.rotation.y = Math.atan2(player.x - ax, player.z - az);
     a.state = 'draw';
-    a.timer = 0.18;
+    a.timer = 0.02;
     a.cooldown = 0;
 
     // the runner is running from him, so the camera behind the runner faces the archer

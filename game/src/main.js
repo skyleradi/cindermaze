@@ -8,6 +8,7 @@ import { placeHazards } from './hazards.js';
 import { Player } from './player.js';
 import { Archer, Arrow, placeArchers } from './archer.js';
 import { Hud } from './hud.js';
+import { buildOverviewMarks, placeOverviewCamera } from './overview.js';
 
 const params = new URLSearchParams(location.search);
 const SHOT = params.get('shot');
@@ -23,8 +24,14 @@ let hud = null;
 let hazards = [];
 let archers = [];
 let arrows = [];
+let traps = new Set();  // the cells that hold something with teeth: archers walk around these
+let walked = [];   // the cells the runner has actually stood in, in order
 let elapsed = 0;
 let state = 'title';
+let overview = null;
+let planView = false;
+let planFog = null;
+let planCam = null;
 
 const camPos = { x: 0, y: 6, z: 12 };
 const camLook = { x: 0, y: 1, z: 0 };
@@ -34,6 +41,10 @@ function newRun() {
   for (const a of archers) stage.scene.remove(a.group);
   for (const h of hazards) stage.scene.remove(h.group);
   for (const a of arrows) stage.scene.remove(a.mesh);
+  if (overview) stage.scene.remove(overview.group);
+  // the old runner has to go too: he was still standing in the new maze, invisible in the dark
+  // and counted as a scene child on every run
+  if (player) stage.scene.remove(player.group);
 
   maze = generateMaze(13, 13, SEED);
   world = buildWorld(maze, stage);
@@ -41,11 +52,17 @@ function newRun() {
 
   hazards = placeHazards(maze, cellCenter);
   for (const h of hazards) stage.scene.add(h.group);
+  traps = new Set();
+  for (const h of hazards) {
+    const cell = h.at && cellAtPoint(maze, h.at.x, h.at.z);
+    if (cell) traps.add(cell);
+  }
 
   archers = placeArchers(maze, cellCenter);
   for (const a of archers) stage.scene.add(a.group);
 
   arrows = [];
+  walked = [];
   player = new Player(maze);
   const shadow = stage.makeContactShadow(0.62, 0.5);
   shadow.position.y = 0.02;
@@ -53,6 +70,9 @@ function newRun() {
   stage.scene.add(player.group);
 
   hud = new Hud(maze);
+  overview = buildOverviewMarks(maze, hazards, archers, world.exit);
+  stage.scene.add(overview.group);
+  overview.group.visible = planView;
   elapsed = 0;
   input.yaw = 0;
   state = 'play';
@@ -61,6 +81,12 @@ function newRun() {
   document.getElementById('lose').classList.remove('show');
   hud.reveal(maze.at(0, 0));
   return maze;
+}
+
+function spawnArrow(from, dir) {
+  const arrow = new Arrow(from, dir);
+  arrows.push(arrow);
+  stage.scene.add(arrow.mesh);
 }
 
 function showOverlay(which, text) {
@@ -89,6 +115,10 @@ addEventListener('keydown', (e) => {
   if (k === 's' || k === 'arrowdown') input.back = true;
   if (k === 'a' || k === 'arrowleft') input.left = true;
   if (k === 'd' || k === 'arrowright') input.right = true;
+  if (k === 'm' && state === 'play') {
+    planView = !planView;
+    if (overview) overview.group.visible = planView;
+  }
   if (k === 'escape' && state === 'play') {
     state = 'pause';
     showOverlay('title');
@@ -149,10 +179,12 @@ function frame() {
   if (state === 'play') {
     elapsed += dt;
     player.update(dt, input, maze);
-    hud.reveal(maze.at(
+    const here = maze.at(
       Math.round(player.x / CELL + (maze.cols - 1) / 2),
       Math.round(player.z / CELL + (maze.rows - 1) / 2),
-    ));
+    );
+    hud.reveal(here);
+    if (here && walked[walked.length - 1] !== here) walked.push(here);
 
     for (const h of hazards) {
       h.update(dt);
@@ -168,11 +200,7 @@ function frame() {
     }
 
     for (const a of archers) {
-      a.update(dt, player, maze, (from, dir) => {
-        const arrow = new Arrow(from, dir);
-        arrows.push(arrow);
-        stage.scene.add(arrow.mesh);
-      });
+      a.update(dt, player, maze, spawnArrow, traps);
     }
     for (const arrow of arrows) arrow.update(dt, maze, player);
     arrows = arrows.filter((a) => {
@@ -193,7 +221,30 @@ function frame() {
   // corner never buries the view inside the stone.
   const yaw = input.yaw;
   const dist = 4.0;
-  if (window.__cine) {
+  if (planView && maze) {
+    // the plan view: straight down on the whole board, so the corridors and the teeth read at once.
+    // The dark is a close-range fog, so it has to come off for this one frame: at this height it
+    // would swallow the whole board and the plan view would be a black screen.
+    if (stage.scene.fog && !planFog) {
+      planFog = stage.scene.fog;
+      stage.scene.fog = null;
+    }
+    if (overview) {
+      placeOverviewCamera(overview.camera, maze);
+      if (!planCam) { planCam = stage.camera; stage.camera = overview.camera; }
+    }
+    if (overview) {
+      overview.group.visible = true;
+      overview.me.position.x = player ? player.x : 0;
+      overview.me.position.z = player ? player.z : 0;
+      overview.sync();
+      overview.setTrail(walked.map((c) => cellCenter(maze, c)));
+    }
+  } else {
+    if (planFog) { stage.scene.fog = planFog; planFog = null; }
+    if (planCam) { stage.camera = planCam; planCam = null; }
+  }
+  if (planView) { /* camera owned above */ } else if (window.__cine) {
     const c = window.__cine;
     stage.camera.position.set(c[0], c[1], c[2]);
     stage.camera.lookAt(c[3], c[4], c[5]);
@@ -253,23 +304,6 @@ function setupShot(name) {
     return;
   }
 
-  if (name === 'gate') {
-    // stand one cell short of the arch, facing it: the gate itself is the subject
-    const cell = cellAtPoint(maze, world.exit.x, world.exit.z);
-    const p = cellCenter(maze, maze.links(cell)[0]);
-    player.x = p.x;
-    player.z = p.z;
-    player.group.position.set(player.x, 0, player.z);
-    input.yaw = yawTo(player.x, player.z, world.exit.x, world.exit.z);
-    player.yaw = input.yaw;
-    player.steps = 318;
-    elapsed = 110.2;
-    for (const c of maze.cells) {
-      if ((maze.dist.get(c) || 0) <= 22) hud.reveal(c);
-    }
-    return;
-  }
-
   if (name === 'gate' || name === 'win') {
     // stand one cell back from the arch and frame it: the gate is the subject
     const cell = cellAtPoint(maze, world.exit.x, world.exit.z);
@@ -286,6 +320,83 @@ function setupShot(name) {
       if ((maze.dist.get(c) || 0) <= 22) hud.reveal(c);
     }
     if (name === 'gate') return;
+  }
+
+  if (name === 'overview') {
+    // the whole board at once, with the route actually walked to the far half of the map
+    const path = [...maze.cells].sort((a, b) => (maze.dist.get(a) || 0) - (maze.dist.get(b) || 0));
+    const far = path[Math.floor(path.length * 0.62)];
+    const p = cellCenter(maze, far);
+    player.x = p.x;
+    player.z = p.z;
+    player.group.position.set(player.x, 0, player.z);
+    player.steps = 236;
+    elapsed = 101.5;
+    // the road home: stand in each cell on the way, so the ember trail is a real route
+    walked = [];
+    let cur = far;
+    while (cur && (maze.dist.get(cur) || 0) >= 0) {
+      walked.unshift(cur);
+      const d = maze.dist.get(cur) || 0;
+      if (d === 0) break;
+      cur = maze.links(cur).find((n) => (maze.dist.get(n) || 0) === d - 1);
+    }
+    for (const cell of path) {
+      if ((maze.dist.get(cell) || 0) <= (maze.dist.get(far) || 0)) hud.reveal(cell);
+    }
+    planView = true;
+    overview.group.visible = true;
+    return;
+  }
+
+  if (name === 'chase') {
+    // the runner has just turned a corner and the archer is coming up the hall behind him: the
+    // camera sits past the runner looking back, so the bow, the arrow and the pursuit share a frame
+    const a = archers[0];
+    const here = cellAtPoint(maze, a.group.position.x, a.group.position.z);
+    let best = null;
+    for (const dir of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      let cell = here;
+      let run = 0;
+      while (run < 4) {
+        const next = maze.at(cell.c + dir[0], cell.r + dir[1]);
+        if (!next || !maze.links(cell).includes(next)) break;
+        cell = next;
+        run++;
+      }
+      if (run > 0 && (!best || run > best.run)) best = { cell, run, dc: dir[0], dr: dir[1] };
+    }
+    const goal = cellCenter(maze, best.cell);
+    player.x = goal.x;
+    player.z = goal.z;
+    player.group.position.set(player.x, 0, player.z);
+    player.hearts = 4;
+    player.steps = 268;
+    elapsed = 112.4;
+
+    // the archer has closed to bowshot: three quarters of a cell back down the hall he walks
+    const ax = goal.x - best.dc * CELL * 0.72;
+    const az = goal.z - best.dr * CELL * 0.72;
+    a.group.position.set(ax, a.group.position.y, az);
+    a.group.rotation.y = Math.atan2(player.x - ax, player.z - az);
+    a.state = 'draw';
+    a.timer = 0.18;
+    a.cooldown = 0;
+
+    // the runner is running from him, so the camera behind the runner faces the archer
+    input.yaw = Math.atan2(player.x - ax, player.z - az);
+    player.yaw = input.yaw;
+    camPos.x = player.x + Math.sin(input.yaw) * 3.6;
+    camPos.z = player.z + Math.cos(input.yaw) * 3.6;
+    camPos.y = 2.95;
+    camLook.x = player.x;
+    camLook.y = 1.05;
+    camLook.z = player.z;
+
+    for (const cell of maze.cells) {
+      if ((maze.dist.get(cell) || 0) <= 34) hud.reveal(cell);
+    }
+    return;
   }
 
   if (name === 'archer') {
@@ -381,9 +492,13 @@ window.game = {
   get player() { return player; },
   get hazards() { return hazards; },
   get archers() { return archers; },
+  get arrows() { return arrows; },
+  get traps() { return traps; },
+  get planView() { return planView; },
   get world() { return world; },
   get stage() { return stage; },
   newRun,
+  spawnArrow,
   setYaw: (v) => { input.yaw = v; },
   key: (name, down) => { input[name] = down; },
 };

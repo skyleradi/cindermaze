@@ -1,9 +1,47 @@
 // An archer: a robed figure with a longbow, holding a hall. It only shoots down its own
 // corridor, and it draws for two thirds of a second first, so you can see the string come
 // back and step out of the line. The arrow is a real object that dies on stone.
+//
+// It also walks. Once the runner is close it comes down the corridors after him -- a breadth
+// first search from the runner's cell tells it which way is downhill -- and stops at bowshot
+// range, so being seen in this maze means being followed.
 import { THREE } from './three-bridge.js';
 import { buildFigure } from './figure.js';
-import { cellAtPoint, CELL } from './maze.js';
+import { cellAtPoint, cellCenter, CELL } from './maze.js';
+
+const HUNT_SPEED = 1.75;
+const BOW_RANGE = 3.4;
+
+/**
+ * The neighbour of `from` that stands one step closer to `to`, or null when no way leads there.
+ * `blocked` holds the cells with teeth in them: a route around the fire is preferred, and the
+ * blocked cells are only walked when every way to the runner is through one.
+ */
+function nextCellToward(maze, from, to, blocked) {
+  const dist = new Map();
+  dist.set(to, 0);
+  const queue = [to];
+  for (let i = 0; i < queue.length; i++) {
+    const cell = queue[i];
+    for (const nb of maze.links(cell)) {
+      if (dist.has(nb)) continue;
+      if (blocked && blocked.has(nb) && nb !== from) continue;
+      dist.set(nb, dist.get(cell) + 1);
+      queue.push(nb);
+    }
+  }
+  let best = null;
+  let bestDist = Infinity;
+  for (const nb of maze.links(from)) {
+    const d = dist.get(nb);
+    if (d !== undefined && d < bestDist) {
+      bestDist = d;
+      best = nb;
+    }
+  }
+  return best;
+}
+
 
 export class Archer {
   constructor(x, z, facing) {
@@ -75,9 +113,39 @@ export class Archer {
     return { dist, sign: { x: dc, z: dr } };
   }
 
-  update(dt, player, maze, spawnArrow) {
+  update(dt, player, maze, spawnArrow, blocked) {
     this.cooldown = Math.max(0, this.cooldown - dt);
     const seen = this.lookAt(player, maze);
+    const away = Math.hypot(player.x - this.group.position.x, player.z - this.group.position.z);
+
+    // the hunt: too far to shoot, close enough to have heard him -- walk the corridors after him
+    this.hunting = false;
+    if (player.alive && away < 13 && away > BOW_RANGE) {
+      const here = cellAtPoint(maze, this.group.position.x, this.group.position.z);
+      const there = cellAtPoint(maze, player.x, player.z);
+      if (here && there && here !== there) {
+        // around the fire if there is a way around it, through it if there is not
+        const next = nextCellToward(maze, here, there, blocked) || nextCellToward(maze, here, there, null);
+        if (next) {
+          const goal = cellCenter(maze, next);
+          const dx = goal.x - this.group.position.x;
+          const dz = goal.z - this.group.position.z;
+          const len = Math.hypot(dx, dz);
+          if (len > 0.01) {
+            const step = Math.min(len, HUNT_SPEED * dt);
+            this.group.position.x += (dx / len) * step;
+            this.group.position.z += (dz / len) * step;
+            this.hunting = true;
+            // it walks facing where it goes, not where it wants you to be
+            this.group.rotation.y = Math.atan2(dx, dz);
+            // the robe moves with the walk, so a follower is not a sliding statue
+            this.phase = (this.phase || 0) + step * 5.4;
+            this.figure.position.y = Math.abs(Math.sin(this.phase)) * 0.045;
+            this.figure.rotation.z = Math.sin(this.phase) * 0.03;
+          }
+        }
+      }
+    }
 
     if (seen) {
       // face the player: archers never turn their back on a corridor they hold

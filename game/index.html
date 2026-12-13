@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CINDERMAZE — the Ember Gate</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud">
+  <div id="hearts" aria-label="hearts"></div>
+  <div id="stats">
+    <div class="stat"><span class="k">TIME</span><span id="time" class="v">0:00.0</span></div>
+    <div class="stat"><span class="k">STEPS</span><span id="steps" class="v">0</span></div>
+    <div class="stat"><span class="k">DEPTH</span><span id="depth" class="v">0</span></div>
+  </div>
+  <div id="objective"><b>THE EMBER GATE</b> — find the lit arch, keep off the fire</div>
+  <div id="mapwrap">
+    <canvas id="map" width="220" height="220"></canvas>
+    <div id="mapkey">MAP OPENS AS YOU WALK</div>
+  </div>
+  <div id="hint">WASD move · mouse drag look · the archers draw before they loose</div>
+</div>
+
+<div id="title" class="overlay show">
+  <h1>CINDER<span>MAZE</span></h1>
+  <p class="lede">A maze that fights back. Archers hold the long halls, fire grates
+    breathe, blades swing across the narrow ways. Reach the Ember Gate.</p>
+  <p class="keys">WASD to move · mouse drag to look · Esc to pause</p>
+  <button id="start">ENTER THE MAZE</button>
+</div>
+
+<div id="win" class="overlay">
+  <h1>THE GATE OPENS</h1>
+  <div id="winline" class="lede"></div>
+  <button id="again">RUN IT AGAIN</button>
+</div>
+
+<div id="lose" class="overlay">
+  <h1>THE MAZE KEEPS YOU</h1>
+  <div id="loseline" class="lede"></div>
+  <button id="retry">TRY AGAIN</button>
+</div>
+
+<script src="./vendor/three.min.js"></script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

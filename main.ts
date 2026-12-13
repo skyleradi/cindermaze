@@ -1,19 +1,16 @@
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// CINDERMAZE — the Ember Gate: entry builder.
 //
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
+// The game is plain static files under game/ (index.html, style.css and ES modules that pull
+// three.js from game/vendor/), so a browser opens it offline with no network request. This program
+// copies game/ and screenshots/ beside it into the output directory and writes dossier.json, the
+// summary the judge reads. It then prints the receipt a person reads before sending.
+//
+// Serve locally with `node serve.ts` and open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readFileSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
@@ -49,6 +46,47 @@ try {
   // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
   console.error(refusalReport(out, 'game', caps, err));
   process.exitCode = 1;
+}
+reportEntry(out);
+
+// ---- the receipt: what this run hands in, read before it goes out ----
+
+/**
+ * Prints the entry as the grader will receive it: the cover, every image with its bytes, how many
+ * files and bytes `game/` comes to, and whether each module `index.html` names is actually on disk.
+ * A missing module is the one failure a browser shows as a blank page, so it is worth saying here
+ * rather than after the entry has been sent. Nothing it prints goes into `dossier.json`.
+ */
+function reportEntry(dir: string): void {
+  const game = join(dir, 'game');
+  const files: { path: string; bytes: number }[] = [];
+  const walk = (rel: string): void => {
+    for (const name of readdirSync(join(game, rel))) {
+      const path = rel === '' ? name : `${rel}/${name}`;
+      const st = lstatSync(join(game, path));
+      if (st.isDirectory()) walk(path);
+      else if (st.isFile()) files.push({ path, bytes: st.size });
+    }
+  };
+  walk('');
+  const bytes = files.reduce((sum, f) => sum + f.bytes, 0);
+  console.log(`game/: ${files.length} files, ${bytes} bytes`);
+
+  // every module the page names has to exist, or the page opens blank
+  const html = readFileSync(join(game, 'index.html'), 'utf8');
+  const named = [...html.matchAll(/(?:src|href)="([^"]+)"/g)]
+    .map((m) => m[1])
+    .filter((ref) => !ref.startsWith('http') && !ref.startsWith('data:'));
+  const missing = named.filter((ref) => !existsSync(join(game, ref)));
+  console.log(`index.html names ${named.length} local files; missing: ${missing.length === 0 ? 'none' : missing.join(', ')}`);
+
+  const shots = existsSync(join(dir, 'screenshots'))
+    ? readdirSync(join(dir, 'screenshots')).filter((n) => n.endsWith('.png') || n.endsWith('.jpg')).sort()
+    : [];
+  for (const [i, name] of shots.entries()) {
+    console.log(`  ${i === 0 ? 'cover ' : 'image '}${name}, ${lstatSync(join(dir, 'screenshots', name)).size} bytes`);
+  }
+  if (missing.length > 0) process.exitCode = 1;
 }
 
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----

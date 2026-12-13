@@ -200,7 +200,7 @@ export function buildWorld(maze, stage) {
     new THREE.PlaneGeometry(1.5, 2.3),
     new THREE.MeshBasicMaterial({
       color: 0xff9a40, transparent: true, opacity: 0.5,
-      blending: THREE.AdditiveBlending, depthWrite: false,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
     }),
   );
   portal.position.y = 1.2;

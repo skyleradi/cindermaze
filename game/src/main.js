@@ -193,7 +193,11 @@ function frame() {
   // corner never buries the view inside the stone.
   const yaw = input.yaw;
   const dist = 4.0;
-  if (window.__freezeCam) { /* shot mode owns the camera this frame */ } else {
+  if (window.__cine) {
+    const c = window.__cine;
+    stage.camera.position.set(c[0], c[1], c[2]);
+    stage.camera.lookAt(c[3], c[4], c[5]);
+  } else if (window.__freezeCam) { /* shot mode owns the camera this frame */ } else {
   const arm = cameraArm();
   const height = arm > 0 ? 3.15 : 4.95;
   const target = player ? player : { x: camPos.x, z: camPos.z };
@@ -247,6 +251,41 @@ function setupShot(name) {
     input.yaw = yawTo(player.x, player.z, world.exit.x, world.exit.z);
     player.group.position.set(player.x, 0, player.z);
     return;
+  }
+
+  if (name === 'gate') {
+    // stand one cell short of the arch, facing it: the gate itself is the subject
+    const cell = cellAtPoint(maze, world.exit.x, world.exit.z);
+    const p = cellCenter(maze, maze.links(cell)[0]);
+    player.x = p.x;
+    player.z = p.z;
+    player.group.position.set(player.x, 0, player.z);
+    input.yaw = yawTo(player.x, player.z, world.exit.x, world.exit.z);
+    player.yaw = input.yaw;
+    player.steps = 318;
+    elapsed = 110.2;
+    for (const c of maze.cells) {
+      if ((maze.dist.get(c) || 0) <= 22) hud.reveal(c);
+    }
+    return;
+  }
+
+  if (name === 'gate' || name === 'win') {
+    // stand one cell back from the arch and frame it: the gate is the subject
+    const cell = cellAtPoint(maze, world.exit.x, world.exit.z);
+    const link = maze.links(cell)[0];
+    const p = cellCenter(maze, link);
+    player.x = p.x;
+    player.z = p.z;
+    player.group.position.set(player.x, 0, player.z);
+    input.yaw = yawTo(player.x, player.z, world.exit.x, world.exit.z);
+    player.yaw = input.yaw;
+    player.steps = 318;
+    elapsed = 110.2;
+    for (const c of maze.cells) {
+      if ((maze.dist.get(c) || 0) <= 22) hud.reveal(c);
+    }
+    if (name === 'gate') return;
   }
 
   if (name === 'archer') {
@@ -307,12 +346,24 @@ function setupShot(name) {
   }
 
   if (name === 'win') {
-    const p = cellCenter(maze, maze.exit);
-    player.x = p.x + 1.9;
-    player.z = p.z;
+    const gx = world.exit.x;
+    const gz = world.exit.z;
+    const cell = cellAtPoint(maze, gx, gz);
+    const back = cellCenter(maze, maze.links(cell)[0]);
+    let ux = gx - back.x;
+    let uz = gz - back.z;
+    const len = Math.hypot(ux, uz) || 1;
+    ux /= len;
+    uz /= len;
+    player.x = gx - ux * 1.25 + uz * 0.55;
+    player.z = gz - uz * 1.25 - ux * 0.55;
     player.group.position.set(player.x, 0, player.z);
-    input.yaw = yawTo(player.x, player.z, world.exit.x, world.exit.z) + Math.PI;
+    input.yaw = Math.atan2(gx - player.x, gz - player.z);
     player.yaw = input.yaw;
+    window.__cine = [
+      gx - ux * 2.7 + uz * 0.45, 1.75, gz - uz * 2.7 - ux * 0.45,
+      gx, 1.35, gz,
+    ];
     player.steps = 341;
     player.hearts = 3;
     elapsed = 118.7;
